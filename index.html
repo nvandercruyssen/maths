@@ -124,6 +124,7 @@ li a::after {
 }
 li a[href*="mathalea"]::after { content: "Exercices"; }
 ol.depuis-zero { counter-reset: chap -1; }
+ol.sans-numero li a::before { display: none; }
 li a:hover, li a:focus-visible { background: color-mix(in srgb, var(--c) 10%, transparent); }
 </style>
 </head>
@@ -142,8 +143,8 @@ li a:hover, li a:focus-visible { background: color-mix(in srgb, var(--c) 10%, tr
 </ol>
 
 <h2>Spécialités</h2>
-<ol>
-<li><a href="specialites/specialite_mathematiques_1re.pdf">Présentation de la spécialité mathématiques en 1<sup>re</sup> générale</a></li>
+<ol class="sans-numero">
+<li><a href="specialites/specialite_mathematiques_1re.pdf"><span>Présentation de la spécialité mathématiques en 1<sup>re</sup> générale</span></a></li>
 </ol>
 
 <h2>Terminale spécialité</h2>
