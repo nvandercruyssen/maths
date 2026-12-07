@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Triangle de Pascal</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<style>
+/* VOICE: outil de classe, net, lisible au vidéoprojecteur
+   IDEA: le tableau de coefficients binomiaux du cahier, qui se remplit tout seul
+   PICTURE: la grille n \ p elle-même, grande, les cases colorées par étape
+   COLOUR and TYPE: fond papier blanc, quatre couleurs d'étape + rose pour les cases sources ; Atkinson Hyperlegible
+   LAYOUT: grille à gauche, panneau formule + commandes à droite ; empilé sous 860px */
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf9,#14161c);--ink:light-dark(#1b1f2a,#e9ebf0);--mute:light-dark(#5f6575,#a0a6b3);--line:light-dark(#c4c8d0,#3a3f4b);--card:light-dark(#fff,#1c1f28);--hd:light-dark(#f0f1f4,#232733);
+--z:light-dark(#eceef2,#2a2e38);--zi:light-dark(#7d8290,#8c92a0);--o:light-dark(#dbe6ff,#1f3360);--oi:light-dark(#1d4fc4,#b4ccff);--m:light-dark(#ffe8cc,#4a3313);--mi:light-dark(#a35500,#ffcb8c);--q:light-dark(#d3f2ec,#123f3a);--qi:light-dark(#0a6f66,#94e8dc);--s:light-dark(#ffd2dc,#5c2434);--si:light-dark(#b0123e,#ffb6c6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;overflow-x:clip}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.05;margin:0;text-wrap:balance}
+button,select,input{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{padding:24px max(4vw,16px) 8px;max-width:1300px;margin:auto}
+.top p{margin:6px 0 0;color:var(--mute)}
+.wrap{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(300px,1fr);gap:28px;padding:16px max(4vw,16px) 40px;max-width:1300px;margin:auto;align-items:start}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.board{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+table{border-collapse:collapse;margin:auto;font-variant-numeric:tabular-nums}
+th,td{border:1px solid var(--line);width:var(--c);height:calc(var(--c)*.8);text-align:center;padding:0;font-size:var(--f)}
+th{background:var(--hd);font-weight:700}
+th.corner{font-style:italic;font-family:"Times New Roman",serif;font-weight:400;white-space:nowrap;padding:0 6px}
+td{transition:background .25s,color .25s}
+td.p0{background:var(--z);color:var(--zi)}
+td.p1{background:var(--o);color:var(--oi);font-weight:700}
+td.p2{background:var(--m);color:var(--mi);font-weight:700}
+td.p3{background:var(--q);color:var(--qi);font-weight:700}
+td.src{background:var(--s);color:var(--si);outline:3px solid var(--si);outline-offset:-3px}
+td.now{outline:3px solid var(--ink);outline-offset:-3px;animation:pop .35s ease-out}
+@keyframes pop{from{transform:scale(1.35)}to{transform:scale(1)}}
+</style>
+<header class="top">
+  <h1>Remplir le triangle de Pascal, case par case</h1>
+  <p>Coefficients binomiaux <span class="k" data-t="\binom{n}{p}"></span> : la ligne donne <i>n</i>, la colonne donne <i>p</i>.</p>
+</header>
+<main class="wrap">
+  <section class="board" aria-label="Tableau des coefficients binomiaux"><table id="tab"></table></section>
+  <style>
+  .side{display:grid;gap:16px}
+  .now-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;min-height:170px}
+  .now-card h2{font-size:18px;margin:0 0 10px;color:var(--mute);font-weight:700}
+  .eq{font-size:clamp(20px,2.6vw,28px);min-height:2.4em;display:flex;align-items:center;flex-wrap:wrap;gap:.4em}
+  .note{color:var(--mute);margin-top:6px;min-height:1.5em}
+  .ctrl{display:flex;flex-wrap:wrap;gap:8px}
+  .ctrl button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+  .ctrl button.main{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:700;min-width:120px}
+  .ctrl button:disabled{opacity:.4;cursor:default}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--oi);outline-offset:2px}
+  .opts{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;color:var(--mute);font-size:15px}
+  .opts label{display:flex;align-items:center;gap:8px}
+  .opts select{min-height:40px;border-radius:8px;border:1px solid var(--line);background:var(--card);padding:0 8px;font-size:16px}
+  .opts input[type=range]{width:130px}
+  .bar{height:6px;background:var(--z);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ink);width:0;transition:width .2s}
+  ol.ph{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+  ol.ph li{display:grid;grid-template-columns:18px minmax(0,1fr);gap:12px;align-items:start;padding:10px 12px;border-radius:10px;border:1px solid transparent;cursor:pointer}
+  ol.ph li.on{border-color:var(--line);background:var(--card)}
+  ol.ph li.done{opacity:.7}
+  ol.ph .sw{width:18px;height:18px;border-radius:5px;margin-top:3px}
+  ol.ph b{display:block;font-size:16px}
+  ol.ph .k{font-size:16px}
+  </style>
+  <aside class="side">
+    <div class="now-card" aria-live="polite">
+      <h2 id="phT">Prêt</h2>
+      <div class="eq" id="eq"></div>
+      <div class="note" id="note">Appuie sur Lecture ou sur Suivant (flèche →).</div>
+    </div>
+    <div class="bar" aria-hidden="true"><i id="prog"></i></div>
+    <div class="ctrl">
+      <button id="bReset" title="Tout effacer">⟲ Effacer</button>
+      <button id="bPrev" title="Case précédente (←)">◀ Précédent</button>
+      <button id="bPlay" class="main" title="Lecture / pause (Espace)">▶ Lecture</button>
+      <button id="bNext" title="Case suivante (→)">Suivant ▶</button>
+      <button id="bPhase" title="Terminer l'étape en cours">Finir l'étape ⏭</button>
+    </div>
+    <div class="opts">
+      <label>Lignes jusqu'à <i>n</i> =
+        <select id="selN"></select></label>
+      <label>Vitesse <input type="range" id="spd" min="1" max="10" value="5"></label>
+      <label><input type="checkbox" id="stop" checked> Pause entre les étapes</label>
+    </div>
+    <ol class="ph" id="ph"></ol>
+  </aside>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script>
+{
+const PH=[
+  {t:"Étape 1 — Les zéros",r:"\\binom{n}{p}=0 \\text{ si } p>n",c:"--z"},
+  {t:"Étape 2 — Les 1",r:"\\binom{n}{0}=\\binom{n}{n}=1",c:"--o"},
+  {t:"Étape 3 — Les n",r:"\\binom{n}{1}=\\binom{n}{n-1}=n",c:"--m"},
+  {t:"Étape 4 — Relation de Pascal",r:"\\binom{n}{p}=\\binom{n-1}{p-1}+\\binom{n-1}{p}",c:"--q"}
+];
+const $=id=>document.getElementById(id);
+const tex=(el,s)=>{try{katex.render(s,el,{throwOnError:false,displayMode:false})}catch(e){el.textContent=s}};
+const B=(a,b)=>`\\binom{${a}}{${b}}`;
+const setNote=(el,s)=>{el.textContent="";s.split(/\$(.+?)\$/).forEach((t,i)=>{if(!t)return;const sp=document.createElement("span");if(i%2)tex(sp,t);else sp.textContent=t;el.appendChild(sp)})};
+let N=7,steps=[],k=0,timer=null;
+
+function build(){
+  const C=[];for(let n=0;n<=N;n++){C[n]=[];for(let p=0;p<=n;p++)C[n][p]=(p==0||p==n)?1:C[n-1][p-1]+C[n-1][p]}
+  const S=[];
+  for(let n=0;n<=N;n++)for(let p=n+1;p<=N;p++)S.push({ph:0,n,p,v:0,eq:`${B(n,p)}=0`,note:`car $p=${p}>n=${n}$`});
+  for(let n=0;n<=N;n++){
+    S.push({ph:1,n,p:0,v:1,eq:`${B(n,0)}=1`,note:n==0?"Une seule façon de ne rien choisir":`On choisit 0 élément parmi ${n}`});
+    if(n>0)S.push({ph:1,n,p:n,v:1,eq:`${B(n,n)}=1`,note:`On choisit les ${n} éléments`});
+  }
+  for(let n=2;n<=N;n++){
+    S.push({ph:2,n,p:1,v:n,eq:`${B(n,1)}=${n}`,note:`${n} façons de choisir 1 élément parmi ${n}`});
+    if(n-1!==1)S.push({ph:2,n,p:n-1,v:n,eq:`${B(n,n-1)}=${n}`,note:`Par symétrie : $${B(n,n-1)}=${B(n,1)}$`,sym:true});
+  }
+  for(let n=4;n<=N;n++)for(let p=2;p<=n-2;p++){
+    const a=C[n-1][p-1],b=C[n-1][p];
+    S.push({ph:3,n,p,v:a+b,src:[[n-1,p-1],[n-1,p]],eq:`${B(n,p)}=${B(n-1,p-1)}+${B(n-1,p)}=${a}+${b}=${a+b}`,note:"Somme des deux cases de la ligne précédente (en rose)"});
+  }
+  steps=S;
+}
+
+function table(){
+  const f=N<=8?"clamp(15px,2.2vw,22px)":N<=10?"clamp(13px,1.8vw,19px)":"clamp(12px,1.5vw,16px)";
+  const c=N<=8?"clamp(34px,5.2vw,58px)":N<=10?"clamp(30px,4.2vw,50px)":"clamp(28px,3.5vw,44px)";
+  const t=$("tab");t.style.setProperty("--c",c);t.style.setProperty("--f",f);
+  let h=`<thead><tr><th class="corner">n \\ p</th>`;
+  for(let p=0;p<=N;p++)h+=`<th scope="col">${p}</th>`;
+  h+=`</tr></thead><tbody>`;
+  for(let n=0;n<=N;n++){h+=`<tr><th scope="row">${n}</th>`;for(let p=0;p<=N;p++)h+=`<td id="c${n}_${p}"></td>`;h+=`</tr>`}
+  t.innerHTML=h+`</tbody>`;
+}
+
+function phases(){
+  $("ph").innerHTML=PH.map((x,i)=>`<li data-i="${i}" tabindex="0"><span class="sw" style="background:var(${x.c})"></span><div><b>${x.t}</b><span class="k" data-t="${x.r}"></span></div></li>`).join("");
+  $("ph").querySelectorAll(".k").forEach(e=>tex(e,e.dataset.t));
+  $("ph").querySelectorAll("li").forEach(li=>{
+    const go=()=>{pause();const i=+li.dataset.i;let j=steps.findIndex(s=>s.ph>i);k=j<0?steps.length:j;render()};
+    li.onclick=go;li.onkeydown=e=>{if(e.key=="Enter"||e.key==" "){e.preventDefault();go()}};
+  });
+}
+
+function render(){
+  for(let n=0;n<=N;n++)for(let p=0;p<=N;p++){const d=$(`c${n}_${p}`);d.className="";d.textContent=""}
+  for(let i=0;i<k;i++){const s=steps[i],d=$(`c${s.n}_${s.p}`);d.textContent=s.v;d.className="p"+s.ph}
+  const cur=steps[k-1];
+  if(cur){
+    $(`c${cur.n}_${cur.p}`).classList.add("now");
+    if(cur.src)cur.src.forEach(([a,b])=>$(`c${a}_${b}`).classList.add("src"));
+    if(cur.sym)$(`c${cur.n}_1`).classList.add("src");
+    $("phT").textContent=PH[cur.ph].t;tex($("eq"),cur.eq);setNote($("note"),cur.note);
+  }else{$("phT").textContent="Prêt";$("eq").textContent="";$("note").textContent="Appuie sur Lecture ou sur Suivant (flèche →)."}
+  if(k==steps.length){setNote($("note"),"Tableau complet. "+(cur?cur.note:""))}
+  const ap=cur?cur.ph:-1;
+  $("ph").querySelectorAll("li").forEach((li,i)=>{li.classList.toggle("on",i==ap);li.classList.toggle("done",i<ap||k==steps.length)});
+  $("prog").style.width=(steps.length?100*k/steps.length:0)+"%";
+  $("bPrev").disabled=k==0;$("bNext").disabled=$("bPhase").disabled=k==steps.length;
+  $("bPlay").textContent=timer?"⏸ Pause":(k==steps.length?"↺ Rejouer":"▶ Lecture");
+}
+
+const delay=()=>{const v=+$("spd").value;return Math.round(1600/Math.pow(1.45,v-1))};
+function tick(){
+  if(k>=steps.length){pause();return}
+  const before=k?steps[k-1].ph:-1;k++;render();
+  const nx=steps[k];
+  if(!nx){pause();return}
+  if($("stop").checked&&k>0&&nx.ph!==steps[k-1].ph){pause();$("note").append(" — Fin de l'étape : appuie sur Lecture pour continuer.");return}
+  timer=setTimeout(tick,delay());
+}
+function play(){if(k>=steps.length)k=0;timer=setTimeout(tick,0);render()}
+function pause(){clearTimeout(timer);timer=null;render()}
+
+$("bPlay").onclick=()=>timer?pause():play();
+$("bNext").onclick=()=>{pause();if(k<steps.length)k++;render()};
+$("bPrev").onclick=()=>{pause();if(k>0)k--;render()};
+$("bReset").onclick=()=>{pause();k=0;render()};
+$("bPhase").onclick=()=>{pause();if(k>=steps.length)return;const ph=steps[k].ph;const j=steps.findIndex(s=>s.ph>ph);k=j<0?steps.length:j;render()};
+const sel=$("selN");sel.innerHTML=[4,5,6,7,8,9,10,11,12].map(v=>`<option${v==7?" selected":""}>${v}</option>`).join("");
+sel.onchange=()=>{pause();N=+sel.value;k=0;build();table();render()};
+document.addEventListener("keydown",e=>{
+  if(/INPUT|SELECT/.test(e.target.tagName))return;
+  if(e.key=="ArrowRight"){e.preventDefault();$("bNext").click()}
+  else if(e.key=="ArrowLeft"){e.preventDefault();$("bPrev").click()}
+  else if(e.key==" "&&e.target.tagName!="BUTTON"&&e.target.tagName!="LI"){e.preventDefault();$("bPlay").click()}
+});
+document.querySelectorAll(".top .k").forEach(e=>tex(e,e.dataset.t));
+build();table();phases();render();
+}
+</script>
+</body>
+</html>
