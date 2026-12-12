@@ -59,7 +59,7 @@
   #map{flex:1;background:#e9eef2}
   .stamp{position:absolute;left:50%;transform:translateX(-50%);bottom:92px;z-index:600;
     background:rgba(214,243,238,.9);padding:3px 10px;border-radius:4px;font-size:17px;
-    font-variant-numeric:tabular-nums;pointer-events:none}
+    font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
   .timeline{position:relative;z-index:600;height:64px;flex:0 0 64px;background:var(--bg);
     border-top:1px solid var(--gray-l);display:flex;align-items:center;gap:10px;padding:0 12px}
   #play{width:40px;height:40px;border-radius:50%;background:var(--blue);display:flex;
@@ -67,9 +67,12 @@
   .track{flex:1;position:relative;height:44px}
   .ticks{position:absolute;left:0;right:0;top:2px;height:16px;font-size:12px;color:#444}
   .ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+  .ticks span.fut{color:#0e8fb8;font-style:italic}
+  .stamp.fut{color:#0e8fb8}
   #slider{position:absolute;left:0;right:0;bottom:4px;width:100%;margin:0;
     -webkit-appearance:none;appearance:none;height:22px;background:transparent}
-  #slider::-webkit-slider-runnable-track{height:3px;background:#333;border-radius:2px}
+  #slider::-webkit-slider-runnable-track{height:3px;border-radius:2px;
+    background:linear-gradient(to right,#333 var(--p,100%),var(--cyan) var(--p,100%))}
   #slider::-moz-range-track{height:3px;background:#333}
   #slider::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
     background:#fff;border:2px solid var(--blue);margin-top:-9px;box-shadow:0 1px 3px rgba(0,0,0,.3)}
@@ -223,7 +226,7 @@ async function fetchForecast(lat, lon) {
   const base = 'https://api.open-meteo.com/v1/forecast?latitude=' + lat.toFixed(4) + '&longitude=' + lon.toFixed(4) +
     '&minutely_15=precipitation&past_minutely_15=2&forecast_minutely_15=7' +
     '&current=temperature_2m,precipitation,weather_code,wind_direction_10m' +
-    '&hourly=wind_direction_700hPa&forecast_hours=2&past_hours=1&timeformat=unixtime&timezone=auto';
+    '&hourly=wind_direction_700hPa,wind_speed_700hPa&forecast_hours=2&past_hours=1&timeformat=unixtime&timezone=auto';
   let r = await fetch(base + '&models=meteofrance_seamless');
   if (!r.ok) r = await fetch(base);                // repli sur le modèle par défaut
   if (!r.ok) throw new Error('Prévisions indisponibles (' + r.status + ')');
@@ -267,7 +270,7 @@ function analyse(j) {
     if (s) { start = s.t; const e = minutes.find(p => p.t > s.t && p.r < RAIN_MIN); if (e) end = e.t; }
   }
   // direction d'arrivée des averses : vent en altitude (700 hPa), à défaut vent au sol
-  let dir = null;
+  let dir = null, speed = null;
   const h = j.hourly;
   if (h && h.wind_direction_700hPa) {
     let best = null;
@@ -275,10 +278,10 @@ function analyse(j) {
       const v = h.wind_direction_700hPa[i];
       if (v != null && (best == null || Math.abs(t * 1000 - now) < Math.abs(h.time[best] * 1000 - now))) best = i;
     });
-    if (best != null) dir = h.wind_direction_700hPa[best];
+    if (best != null) { dir = h.wind_direction_700hPa[best]; speed = h.wind_speed_700hPa ? h.wind_speed_700hPa[best] : null; }
   }
   if (dir == null && j.current) dir = j.current.wind_direction_10m;
-  return { pts, now, minutes, rainingNow, start, end, dir,
+  return { pts, now, minutes, rainingNow, start, end, dir, speed,
            temp: j.current ? j.current.temperature_2m : null,
            code: j.current ? j.current.weather_code : null };
 }
@@ -472,25 +475,138 @@ async function loadRadar() {
   const r = await fetch('https://api.rainviewer.com/public/weather-maps.json');
   const j = await r.json();
   layers.forEach(l => map.removeLayer(l));
-  frames = (j.radar.past || []).concat(j.radar.nowcast || []);
+  futureUrls.forEach(u => URL.revokeObjectURL(u)); futureUrls = [];
+  frames = (j.radar.past || []).slice();
   layers = frames.map(f => L.tileLayer(j.host + f.path + '/256/{z}/{x}/{y}/2/1_1.png', {
     opacity: 0, maxNativeZoom: 7, maxZoom: 12, zIndex: 10, tileSize: 256
   }).addTo(map));
+  nowIndex = frames.length - 1;
+  try {
+    const fc = await nowcast(j.host, frames);
+    fc.forEach(f => {
+      frames.push({ time: f.time, future: true });
+      layers.push(L.imageOverlay(f.url, f.bounds, { opacity: 0, interactive: false }).addTo(map));
+    });
+  } catch (e) { console.warn('Prévision radar impossible', e); }
   radarLoaded = Date.now();
+  radarPlace = place.lat + ',' + place.lon;
   $('slider').max = frames.length - 1;
+  $('slider').style.setProperty('--p', (nowIndex / Math.max(1, frames.length - 1) * 100) + '%');
   buildTicks();
-  show(frames.length - 1);
+  show(nowIndex);
+}
+
+/* =========================================================
+   Prévision radar (extrapolation) :
+   on mesure le déplacement de la pluie entre l'image d'il y a ~30 min et
+   l'image actuelle, puis on fait avancer l'image actuelle de 10 en 10 min.
+   ========================================================= */
+const NC_Z = 7, NC_N = 3, NC_STEPS = 6;           // zoom natif RainViewer, 3×3 tuiles (~600 km), 6 × 10 min
+let futureUrls = [], nowIndex = 0, radarPlace = '', lastMotion = null;
+
+function lonToPx(lon, z) { return (lon + 180) / 360 * 256 * 2 ** z; }
+function latToPx(lat, z) { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 256 * 2 ** z; }
+function pxToLon(x, z) { return x / (256 * 2 ** z) * 360 - 180; }
+function pxToLat(y, z) { const n = Math.PI * (1 - 2 * y / (256 * 2 ** z)); return Math.atan(Math.sinh(n)) * 180 / Math.PI; }
+
+async function mosaic(host, path, tx0, ty0) {
+  const W = 256 * NC_N, c = document.createElement('canvas'); c.width = c.height = W;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const jobs = [];
+  for (let i = 0; i < NC_N; i++) for (let k = 0; k < NC_N; k++) {
+    const url = `${host}${path}/256/${NC_Z}/${tx0 + i}/${ty0 + k}/2/1_1.png`;
+    jobs.push(fetch(url, { mode: 'cors' }).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(createImageBitmap).then(b => ctx.drawImage(b, i * 256, k * 256)));
+  }
+  await Promise.all(jobs);
+  return c;
+}
+/* intensité grossière (réduite d'un facteur f) : opacité × assombrissement de la couleur */
+function grid(c, f) {
+  const W = c.width, d = c.getContext('2d').getImageData(0, 0, W, W).data, n = W / f, g = new Float32Array(n * n);
+  for (let y = 0; y < W; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, a = d[i + 3];
+    if (a) g[((y / f) | 0) * n + ((x / f) | 0)] += a / 255 * (1.6 - (d[i] + d[i + 1] + d[i + 2]) / 765);
+  }
+  return { g, n };
+}
+function bestShift(A, B, n, cx, cy, R) {
+  // minimise la somme des écarts |A(x-dx, y-dy) - B(x, y)| (A = ancienne image, B = récente)
+  let best = { dx: 0, dy: 0, s: Infinity }, s0 = null;
+  for (let dy = cy - R; dy <= cy + R; dy++) for (let dx = cx - R; dx <= cx + R; dx++) {
+    let s = 0;
+    const m = Math.max(Math.abs(cx) + R, Math.abs(cy) + R) + 1;
+    for (let y = m; y < n - m; y++) {
+      const ra = (y - dy) * n - dx, rb = y * n;
+      for (let x = m; x < n - m; x++) s += Math.abs(A[ra + x] - B[rb + x]);
+    }
+    if (dx === 0 && dy === 0) s0 = s;
+    if (s < best.s) best = { dx, dy, s };
+  }
+  best.s0 = s0;
+  return best;
+}
+async function nowcast(host, past) {
+  if (past.length < 2) return [];
+  const last = past[past.length - 1];
+  // image de référence ~30 min avant (la plus proche disponible)
+  let ref = past[0];
+  past.forEach(f => { if (Math.abs((last.time - f.time) - 1800) < Math.abs((last.time - ref.time) - 1800) && f !== last) ref = f; });
+  const dtMin = (last.time - ref.time) / 60;
+  const cx = lonToPx(place.lon, NC_Z), cy = latToPx(place.lat, NC_Z);
+  const tx0 = Math.floor(cx / 256) - 1, ty0 = Math.floor(cy / 256) - 1;
+  const [m0, m1] = await Promise.all([mosaic(host, ref.path, tx0, ty0), mosaic(host, last.path, tx0, ty0)]);
+
+  // vitesse en pixels (zoom 7) par minute
+  let v = null;
+  const q1 = grid(m1, 4), q0 = grid(m0, 4);
+  let mass = 0; for (const x of q1.g) mass += x;
+  if (mass > q1.n * q1.n * 0.004) {
+    const coarse = bestShift(q0.g, q1.g, q0.n, 0, 0, 16);
+    if (coarse.s < coarse.s0 * 0.97 || (coarse.dx === 0 && coarse.dy === 0)) {
+      const f0 = grid(m0, 2), f1 = grid(m1, 2);   // affinage à mi-résolution
+      const fine = bestShift(f0.g, f1.g, f0.n, coarse.dx * 2, coarse.dy * 2, 2);
+      v = { x: fine.dx * 2 / dtMin, y: fine.dy * 2 / dtMin, src: 'radar' };
+    }
+  }
+  if (!v && wx && wx.dir != null && wx.speed != null) {
+    // repli : vent à 700 hPa (la pluie va vers dir + 180°)
+    const kmPx = 40075 * Math.cos(place.lat * Math.PI / 180) / (256 * 2 ** NC_Z);
+    const p = wx.speed / 60 / kmPx, th = (wx.dir + 180) * Math.PI / 180;
+    v = { x: p * Math.sin(th), y: -p * Math.cos(th), src: 'vent' };
+  }
+  if (!v) return [];
+  lastMotion = v;
+
+  const W = 256 * NC_N;
+  const bounds = [[pxToLat(ty0 * 256 + W, NC_Z), pxToLon(tx0 * 256, NC_Z)], [pxToLat(ty0 * 256, NC_Z), pxToLon(tx0 * 256 + W, NC_Z)]];
+  const out = [];
+  for (let k = 1; k <= NC_STEPS; k++) {
+    const t = 10 * k, c = document.createElement('canvas'); c.width = c.height = W;
+    const ctx = c.getContext('2d');
+    ctx.filter = `blur(${(0.25 * k).toFixed(2)}px)`;      // flou croissant = incertitude croissante
+    ctx.globalAlpha = 1 - 0.05 * k;
+    ctx.drawImage(m1, v.x * t, v.y * t);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    const url = URL.createObjectURL(blob); futureUrls.push(url);
+    out.push({ time: last.time + t * 60, url, bounds });
+  }
+  return out;
 }
 function buildTicks() {
   const box = $('ticks'); box.innerHTML = '';
   const n = frames.length; if (n < 2) return;
   const step = n > 8 ? 3 : 1;
-  for (let i = 0; i < n; i += step) {
+  // graduations alignées sur « maintenant », toutes les 3 images
+  const idx = [];
+  for (let i = nowIndex; i >= 0; i -= step) idx.unshift(i);
+  for (let i = nowIndex + step; i < n; i += step) idx.push(i);
+  idx.forEach(i => {
     const pct = i / (n - 1) * 100;
     // compensation de la largeur du curseur (20 px)
     box.insertAdjacentHTML('beforeend',
-      `<span style="left:calc(${pct}% + ${(10 - pct * 0.2).toFixed(1)}px)">${hm(frames[i].time * 1000)}</span>`);
-  }
+      `<span class="${frames[i].future ? 'fut' : ''}" style="left:calc(${pct}% + ${(10 - pct * 0.2).toFixed(1)}px)">${i === nowIndex ? 'Maint.' : hm(frames[i].time * 1000)}</span>`);
+  });
 }
 function show(i) {
   if (!layers.length) return;
@@ -499,7 +615,9 @@ function show(i) {
   layers[cur].setOpacity(0.78);
   $('slider').value = i;
   const d = new Date(frames[i].time * 1000);
-  $('stamp').textContent = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${hm(d)}`;
+  const fut = !!frames[i].future;
+  $('stamp').classList.toggle('fut', fut);
+  $('stamp').textContent = fut ? 'Prévision ' + hm(d) : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${hm(d)}`;
 }
 function setPlaying(on) {
   clearTimeout(timer); timer = null;
@@ -523,7 +641,7 @@ async function openRadar() {
   if (!map) initMap(); else map.invalidateSize();
   map.setView([place.lat, place.lon], map.getZoom() || 8);
   placeMe();
-  if (Date.now() - radarLoaded > 4 * 60000) {
+  if (Date.now() - radarLoaded > 4 * 60000 || radarPlace !== place.lat + ',' + place.lon) {
     try { await loadRadar(); setPlaying(true); }
     catch { $('stamp').textContent = 'Radar indisponible'; }
   } else setPlaying(true);
